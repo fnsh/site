@@ -1,0 +1,97 @@
+From Mon Sep 17 00:00:00 2001
+From: Aron Eiermann <mail@aroneiermann.de>
+Date: Mon, 14 Dec 2026 21:11:40 +0100
+Subject: [PATCH] uclient: do not send the IPv6 zone ID in the Host header
+
+A link-local IPv6 address needs a zone ID to select the interface, e.g.
+http://[fe80::1%eth0]/. uclient sent the zone ID in the Host header,
+which servers reject as malformed (HTTP 400).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ ...-the-IPv6-zone-ID-in-the-Host-header.patch | 76 +++++++++++++++++++
+ 1 file changed, 76 insertions(+)
+ create mode 100644 patches/openwrt/0023-uclient-do-not-send-the-IPv6-zone-ID-in-the-Host-header.patch
+
+diff --git a/patches/openwrt/0023-uclient-do-not-send-the-IPv6-zone-ID-in-the-Host-header.patch b/patches/openwrt/0023-uclient-do-not-send-the-IPv6-zone-ID-in-the-Host-header.patch
+new file mode 100644
+index 00000000..c4494797
+--- /dev/null
++++ b/patches/openwrt/0023-uclient-do-not-send-the-IPv6-zone-ID-in-the-Host-header.patch
+@@ -0,0 +1,76 @@
++From: Aron Eiermann <mail@aroneiermann.de>
++Date: Mon, 14 Dec 2026 21:11:34 +0100
++Subject: uclient: do not send the IPv6 zone ID in the Host header
++
++A link-local IPv6 address needs a zone ID to select the interface, e.g.
++http://[fe80::1%eth0]/. uclient sent the zone ID in the Host header,
++which servers reject as malformed (HTTP 400).
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++
++diff --git a/package/libs/uclient/patches/0001-uclient-http-do-not-send-the-IPv6-zone-ID-in-the-Host-header.patch b/package/libs/uclient/patches/0001-uclient-http-do-not-send-the-IPv6-zone-ID-in-the-Host-header.patch
++new file mode 100644
++index 0000000000000000000000000000000000000000..fcd8908eb0835f5d3d5228d1df318e89dce5ad84
++--- /dev/null
+++++ b/package/libs/uclient/patches/0001-uclient-http-do-not-send-the-IPv6-zone-ID-in-the-Host-header.patch
++@@ -0,0 +1,60 @@
+++From Mon Sep 17 00:00:00 2001
+++From: Aron Eiermann <mail@aroneiermann.de>
+++Date: Mon, 14 Dec 2026 20:05:59 +0100
+++Subject: [PATCH] uclient-http: do not send the IPv6 zone ID in the Host header
+++
+++A link-local IPv6 address needs a zone ID to select the interface, e.g.
+++http://[fe80::1%eth0]/. uclient_http_send_headers() built the Host
+++header from the unmodified host part of the URL, so the zone ID was
+++sent to the server:
+++
+++  Host: [fe80::1%eth0]
+++
+++RFC 4007 section 11.2 specifies that the zone ID is only valid within
+++a node and must not be sent on the wire. Servers (e.g. nginx) reject
+++this as a malformed header and return error 400.
+++
+++Cut the host at the '%' when building the Host header of a literal IPv6
+++address. url->host itself is left unchanged, so the zone ID is still
+++used to establish the connection.
+++
+++Fixes: c280d54e1bc7 ("Initial import")
+++Assisted-by: Claude:claude-fable-5-2
+++Signed-off-by: Aron Eiermann <mail@aroneiermann.de>
+++---
+++ uclient-http.c | 8 ++++++--
+++ 1 file changed, 6 insertions(+), 2 deletions(-)
+++
+++diff --git a/uclient-http.c b/uclient-http.c
+++index e9dbeb4..8ac9c17 100644
+++--- a/uclient-http.c
++++++ b/uclient-http.c
+++@@ -696,6 +696,7 @@ uclient_http_send_headers(struct uclient_http *uh)
+++ 	struct blob_attr *cur;
+++ 	enum request_type req_type = uh->req_type;
+++ 	bool literal_ipv6;
++++	int host_len;
+++ 	int err;
+++ 	size_t rem;
+++ 
+++@@ -707,12 +708,15 @@ uclient_http_send_headers(struct uclient_http *uh)
+++ 
+++ 	literal_ipv6 = strchr(url->host, ':');
+++ 
++++	/* The zone ID must not be sent on the wire (RFC 4007, section 11.2) */
++++	host_len = literal_ipv6 ? strcspn(url->host, "%") : strlen(url->host);
++++
+++ 	ustream_printf(uh->us,
+++ 		"%s %s HTTP/1.1\r\n"
+++-		"Host: %s%s%s%s%s\r\n",
++++		"Host: %s%.*s%s%s%s\r\n",
+++ 		request_types[req_type], url->location,
+++ 		literal_ipv6 ? "[" : "",
+++-		url->host,
++++		host_len, url->host,
+++ 		literal_ipv6 ? "]" : "",
+++ 		url->port ? ":" : "",
+++ 		url->port ? url->port : "");
+++-- 
+++2.54.0
+++
